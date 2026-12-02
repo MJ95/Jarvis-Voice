@@ -14,9 +14,10 @@ echo.
 echo   J A R V I S
 echo   -----------
 echo   1 = Browser interface (default, starts in 5 seconds)
-echo   2 = Voice chat in this window
+echo   2 = Voice chat in this window (press Enter to speak)
+echo   3 = Hands-free: say "Hey Jarvis"
 echo.
-choice /C 12 /T 5 /D 1 /N /M "Choose 1 or 2: "
+choice /C 123 /T 5 /D 1 /N /M "Choose 1, 2 or 3: "
 set pick=%errorlevel%
 
 REM Make sure Ollama is running.
@@ -28,6 +29,7 @@ if errorlevel 1 (
 )
 
 if "%pick%"=="2" goto voice
+if "%pick%"=="3" goto wake
 
 :gui
 echo Starting the Jarvis backend. The first start can take a minute or two...
@@ -56,6 +58,13 @@ goto finish
 :voice
 echo Starting voice chat. Press Enter to speak. Type /quit to exit.
 uv run jarvis chat --voice
+goto finish
+
+:wake
+if not exist "%~dp0jarvis_wake.py" (echo jarvis_wake.py was not found next to this file. Run git pull. & goto finish)
+echo Starting hands-free mode. The first start downloads a small package and can take a minute.
+echo Say "Hey Jarvis", wait for the beep, then speak. Say "goodbye Jarvis" or press Ctrl+C to stop.
+uv run --extra desktop --extra voice --with openwakeword==0.4.0 python "%~dp0jarvis_wake.py"
 
 :finish
 echo.
