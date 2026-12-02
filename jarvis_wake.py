@@ -138,10 +138,26 @@ def beep() -> None:
         pass  # A missing beep must never stop the assistant.
 
 
+def flush_wake_model(model) -> None:
+    """Forget the audio heard so far.
+
+    Model.reset() only clears the score history. The audio features inside the
+    model still hold the last second or so, including a previous "Hey Jarvis",
+    which made it wake again the moment listening resumed. Feeding silence
+    pushes that old audio out.
+    """
+    import numpy as np
+
+    silence = np.zeros(FRAME, dtype=np.int16)
+    for _ in range(40):  # about 3 seconds
+        model.predict(silence)
+    model.reset()
+
+
 def wait_for_wake_word(model, threshold: float, show_scores: bool, console) -> None:
     import sounddevice as sd
 
-    model.reset()
+    flush_wake_model(model)
     last_print = 0.0
     with sd.InputStream(
         samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=FRAME
@@ -157,18 +173,25 @@ def wait_for_wake_word(model, threshold: float, show_scores: bool, console) -> N
                 return
 
 
-def has_speech(wav_bytes: bytes, level: int) -> bool:
-    """True if any 1024-sample chunk is louder than the silence level."""
+def loudest_level(wav_bytes: bytes) -> tuple[float, float]:
+    """Return (seconds recorded, loudest 1024-sample chunk RMS)."""
     import numpy as np
 
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         raw = wf.readframes(wf.getnframes())
+        rate = wf.getframerate() or SAMPLE_RATE
     samples = np.frombuffer(raw, dtype=np.int16).astype("float64")
+    peak = 0.0
     for start in range(0, len(samples), 1024):
         chunk = samples[start : start + 1024]
-        if len(chunk) and (chunk**2).mean() ** 0.5 > level:
-            return True
-    return False
+        if len(chunk):
+            peak = max(peak, float((chunk**2).mean() ** 0.5))
+    return len(samples) / rate, peak
+
+
+def has_speech(wav_bytes: bytes, level: int) -> bool:
+    """True if any 1024-sample chunk is louder than the silence level."""
+    return loudest_level(wav_bytes)[1] > level
 
 
 def listen(session, console, silence_level: int) -> str | None:
@@ -185,9 +208,15 @@ def listen(session, console, silence_level: int) -> str | None:
     console.print("[cyan]Listening...[/cyan]")
     try:
         audio = record_until_silence(silence_threshold=silence_level)
-        if not has_speech(audio, silence_level):
+        seconds, peak = loudest_level(audio)
+        if peak <= silence_level:
+            console.print(
+                f"[dim yellow]Heard only quiet ({seconds:.1f}s, loudest {peak:.0f}, "
+                f"needs more than {silence_level}). Speak louder, or lower "
+                "--silence-level.[/dim yellow]"
+            )
             return None  # Avoid Whisper inventing words from silence.
-        console.print("[dim]Transcribing...[/dim]")
+        console.print(f"[dim]Transcribing {seconds:.1f}s (loudest {peak:.0f})...[/dim]")
         result = backend.transcribe(
             audio, format="wav", language=session.get_stt_language()
         )
@@ -196,7 +225,13 @@ def listen(session, console, silence_level: int) -> str | None:
     except Exception as exc:
         console.print(f"[red]Microphone or transcription error: {exc!s}[/red]")
         return None
-    return result.text.strip() or None
+    text = result.text.strip()
+    if not text:
+        console.print(
+            "[dim yellow]Could not make out any words. Say your request right "
+            "after the beep.[/dim yellow]"
+        )
+    return text or None
 
 
 def clean_for_speech(text: str) -> str:
