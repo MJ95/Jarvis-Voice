@@ -43,7 +43,11 @@ if (-not (Test-Path "OpenJarvis")) {
 Set-Location OpenJarvis
 
 Write-Host "==> Installing OpenJarvis with speech input and voice output"
-uv sync --extra desktop --extra voice --group desktop-native
+uv sync --extra desktop --extra voice
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Installing OpenJarvis failed. See the error above."
+    exit 1
+}
 
 Write-Host "==> Making sure Ollama is running and has a model"
 try { ollama list | Out-Null } catch {
