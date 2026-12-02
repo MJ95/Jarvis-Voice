@@ -60,9 +60,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--silence-level",
         type=int,
-        default=500,
+        default=200,
         help="Loudness below this counts as silence while recording "
-        "(default 500). Raise it in a noisy room.",
+        "(default 200). Raise it in a noisy room, lower it for a quiet mic.",
     )
     p.add_argument(
         "--follow-ups",
@@ -207,7 +207,10 @@ def listen(session, console, silence_level: int) -> str | None:
 
     console.print("[cyan]Listening...[/cyan]")
     try:
-        audio = record_until_silence(silence_threshold=silence_level)
+        # Wait up to 8 seconds for you to start talking after the beep.
+        audio = record_until_silence(
+            silence_threshold=silence_level, startup_silence_seconds=8.0
+        )
         seconds, peak = loudest_level(audio)
         if peak <= silence_level:
             console.print(
